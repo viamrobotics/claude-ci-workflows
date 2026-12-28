@@ -35,7 +35,7 @@ inputs:
     required: true
   # --- Behavior (optional) ---
   install_command:
-    description: Command to install dependencies before the Claude fallback runs
+    description: Command to install dependencies and tools before lockfiles are regenerated or the Claude fallback runs
     required: false
     default: ''
   extra_prompt:
@@ -163,7 +163,6 @@ runs:
         fi
 
         if git apply --check /tmp/manifest.patch 2>/tmp/apply-err.txt; then
-          git apply /tmp/manifest.patch
           echo "result=clean" >> "$GITHUB_OUTPUT"
         else
           echo "Manifest patch did not apply cleanly:"
@@ -171,10 +170,26 @@ runs:
           echo "result=needs-claude" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Regenerate lockfiles (deterministic path)
+    # Both paths need the caller's tools (e.g. pnpm). Install before the patch is
+    # applied: a frozen-lockfile install fails once the manifest and lockfile differ.
+    - name: Install dependencies
+      if: inputs.install_command != ''
+      shell: bash
+      run: ${{ inputs.install_command }}
+
+    - name: Apply manifest patch and regenerate lockfiles (deterministic path)
       if: steps.rebase-attempt.outputs.result != 'needs-claude'
       shell: bash
+      env:
+        REBASE_RESULT: ${{ steps.rebase-attempt.outputs.result }}
       run: |
+        # Drop anything the install changed, so only the fix gets committed.
+        # Ignored paths such as node_modules are kept.
+        git reset -q --hard
+        git clean -fdq
+        if [ "$REBASE_RESULT" = "clean" ]; then
+          git apply /tmp/manifest.patch
+        fi
         if [ -s /tmp/rebase-plan.sh ]; then
           cat /tmp/rebase-plan.sh
           bash /tmp/rebase-plan.sh
@@ -197,11 +212,6 @@ runs:
             issue_number: parseInt('${{ inputs.issue_number }}')
           });
           core.setOutput('body', issue.body || '');
-
-    - name: Install dependencies (Claude fallback)
-      if: steps.rebase-attempt.outputs.result == 'needs-claude' && inputs.install_command != ''
-      shell: bash
-      run: ${{ inputs.install_command }}
 
     - name: Assemble system prompt (Claude fallback)
       if: steps.rebase-attempt.outputs.result == 'needs-claude'
@@ -448,6 +458,10 @@ runs:
     - name: Comment failure details on PR
       if: failure() && steps.failure-comment.outputs.body != ''
       uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+      env:
+        # Passed through env because the body contains backticks, which would end
+        # a template literal if it were interpolated into the script.
+        COMMENT_BODY: ${{ steps.failure-comment.outputs.body }}
       with:
         github-token: ${{ steps.app-token.outputs.token }}
         script: |
@@ -455,7 +469,7 @@ runs:
             owner: context.repo.owner,
             repo: context.repo.repo,
             issue_number: parseInt('${{ inputs.pr_number }}'),
-            body: `${{ steps.failure-comment.outputs.body }}`
+            body: process.env.COMMENT_BODY
           });
 
     - name: Notify Slack of failure

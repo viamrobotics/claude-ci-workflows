@@ -88,7 +88,7 @@ Scheduled cron / manual dispatch
        (same logic as the auto-rebase path, on a single PR, on demand)
 ```
 
-**Rebase strategy.** Both auto-rebase and on-demand rebase try a deterministic path first: extract the original PR's manifest-only diff (excluding lockfiles), apply it onto current `main`, then run `install_command` to regenerate lockfiles. Claude is only invoked when the manifest itself moved on `main` (the patch can't apply cleanly) — that path uses the same prompt shape as the initial sweep fix.
+**Rebase strategy.** Both auto-rebase and on-demand rebase try a deterministic path first: extract the original PR's manifest-only diff (excluding lockfiles), run `install_command` on current `main`, then apply the diff and regenerate the lockfiles. Claude is only invoked when the manifest itself moved on `main` (the patch can't apply cleanly) — that path uses the same prompt shape as the initial sweep fix.
 
 ## Reusable workflow inputs
 
@@ -281,7 +281,7 @@ jobs:
       contains(github.event.comment.body, '@claude rebase')
     uses: viamrobotics/claude-ci-workflows/.github/workflows/claude-dependabot-sweep-rebase.yml@main
     with:
-      install_command: npm ci   # used to set up the env when falling back to Claude
+      install_command: npm ci   # sets up the tools for both rebase paths
       allowed_tools: 'Edit,Read,Write,Glob,Grep,Bash(npm install*),Bash(npm update*),Bash(npm run build*),Bash(npm run lint*),Bash(npm run test*)'
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -302,4 +302,4 @@ The deterministic path regenerates lockfiles automatically based on the lockfile
 | `uv.lock` | `uv lock` |
 | `poetry.lock` | `poetry lock --no-update` |
 
-Other recognized lockfiles (`yarn.lock`, `bun.lockb`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, `mix.lock`) and unknown ones trigger the Claude fallback. `install_command` is only used to set up Claude's working environment for that fallback path — typically `npm ci`, `pip install -e .`, `make install`, `go mod download`.
+Other recognized lockfiles (`yarn.lock`, `bun.lockb`, `Pipfile.lock`, `Gemfile.lock`, `composer.lock`, `mix.lock`) and unknown ones trigger the Claude fallback. `install_command` runs on current `main` before either path, so it must also provide the tool that regenerates your lockfile (e.g. `pnpm`) if the runner doesn't have it — typically `npm ci`, `pip install -e .`, `make install`, `go mod download`.
